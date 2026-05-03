@@ -1,89 +1,181 @@
-# Stagehand Local Runner
+# Stagehand Use
 
-这个目录已经按“本机浏览器 + 你自己的 OpenAI-compatible 模型接口”起好了。
+Local Stagehand server and CLI runner for driving a real Chrome browser with an OpenAI-compatible model endpoint.
 
-## 目录
+This project wraps [Browserbase Stagehand](https://github.com/browserbase/stagehand) for local use. It runs one persistent browser instance, exposes browser-native tabs over HTTP, stores tab/run/artifact metadata in SQLite, and makes screenshots/results retrievable through HTTP URLs.
 
-- `data/browser-profile`: Chrome 持久化 profile
-- `data/downloads`: 浏览器下载目录
-- `data/cache`: Stagehand 缓存目录
-- `data/runs/<timestamp>`: 每次执行的截图和 `result.json`
-- `data/stagehand.sqlite`: server 的 tab/run/artifact 元数据
+## Features
 
-## 准备
+- Local Chrome automation with Stagehand.
+- OpenAI-compatible model support through a custom OpenAI client.
+- Long-running HTTP server with one browser instance and multiple tabs.
+- SQLite-backed tab, run, and artifact metadata.
+- HTTP artifact retrieval for screenshots and JSON results.
+- Persistent Chrome profile, downloads, cache, and run outputs under `data/`.
+- One-shot CLI runner for `act`, `observe`, and `extract`.
 
-1. 编辑 `.env`
-2. 填好下面三项：
+## Requirements
 
-```env
-STAGEHAND_MODEL=openai/your-model-name
-STAGEHAND_BASE_URL=http://127.0.0.1:8000/v1
-STAGEHAND_API_KEY=sk-local-or-any-non-empty-string
+- Node.js 24.8.0 or newer.
+- pnpm 10.x.
+- Google Chrome or Chromium.
+- An OpenAI-compatible chat completions endpoint.
+
+The server uses Node's built-in `node:sqlite` module. Node may print an experimental SQLite warning depending on your runtime version.
+
+## Installation
+
+```bash
+git clone git@github.com:NolanHo/stagehand-use.git
+cd stagehand-use
+pnpm install
+cp .env.example .env
 ```
 
-说明：
+Edit `.env` and configure your model endpoint:
 
-- `STAGEHAND_MODEL` 必须是 `provider/model` 格式。这里固定用 `openai/<你的模型名>`。
-- 如果你的网关不校验 API key，也仍然建议填一个非空字符串。
-- 当前机器已检测到 Chrome：`/usr/bin/google-chrome-stable`。
+```env
+STAGEHAND_MODEL=openai/deepseek-v4-flash
+STAGEHAND_BASE_URL=https://api.deepseek.com
+STAGEHAND_API_KEY=your-api-key
+```
 
-## 运行
+`STAGEHAND_MODEL` should use Stagehand's provider/model format. For OpenAI-compatible endpoints, keep the `openai/` prefix.
 
-启动常驻 server：
+## Configuration
+
+Common environment variables:
+
+```env
+CHROME_EXECUTABLE_PATH=/usr/bin/google-chrome-stable
+HEADLESS=false
+
+SERVER_HOST=127.0.0.1
+SERVER_PORT=35791
+
+NAVIGATION_TIMEOUT_MS=30000
+VERBOSE=1
+```
+
+For headful Chrome on a Linux desktop session, the process must have access to the display environment. Example KDE/Wayland values:
+
+```env
+DISPLAY=:1
+WAYLAND_DISPLAY=wayland-0
+XAUTHORITY=/run/user/1000/xauth_JwQJVe
+XDG_RUNTIME_DIR=/run/user/1000
+XDG_CURRENT_DESKTOP=KDE
+XDG_SESSION_TYPE=wayland
+```
+
+If the server is started by a user systemd service, import the desktop environment first:
+
+```bash
+systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DBUS_SESSION_BUS_ADDRESS XAUTHORITY XDG_RUNTIME_DIR
+```
+
+## Usage
+
+Start the HTTP server:
 
 ```bash
 pnpm run server
 ```
 
-创建 tab：
+Create a tab:
 
 ```bash
 curl -X POST http://127.0.0.1:35791/tabs \
   -H 'Content-Type: application/json' \
-  -d '{"name":"axi","url":"https://axi.moe"}'
+  -d '{"name":"example","url":"https://example.com"}'
 ```
 
-对 tab 执行 observe：
+Observe available actions:
 
 ```bash
-curl -X POST http://127.0.0.1:35791/tabs/axi/observe \
+curl -X POST http://127.0.0.1:35791/tabs/example/observe \
   -H 'Content-Type: application/json' \
-  -d '{"instruction":"看看这个页面可以做什么"}'
+  -d '{"instruction":"Find the useful actions on this page"}'
 ```
 
-返回里的 `/artifacts/<runId>/<file>` 可以直接用 HTTP 获取截图或结果 JSON。
-
-一次性 CLI runner 仍然可用。
-
-抽取页面：
+Extract page content:
 
 ```bash
-pnpm run run -- --mode extract --url https://example.com --instruction "总结这个页面的主要内容"
+curl -X POST http://127.0.0.1:35791/tabs/example/extract \
+  -H 'Content-Type: application/json' \
+  -d '{"instruction":"Summarize the main content"}'
 ```
 
-执行动作：
+Take a screenshot:
 
 ```bash
-pnpm run run -- --mode act --url https://example.com --instruction "点击 More information 链接"
+curl -X POST http://127.0.0.1:35791/tabs/example/screenshot \
+  -H 'Content-Type: application/json' \
+  -d '{"fullPage":true}'
 ```
 
-观察页面可执行动作：
+Operation responses include artifact URLs such as `/artifacts/<runId>/after.png`. Fetch them from the same server:
 
 ```bash
-pnpm run run -- --mode observe --url https://example.com --instruction "看看这个页面能做什么"
+curl -o screenshot.png http://127.0.0.1:35791/artifacts/<runId>/after.png
 ```
 
-输出会写到 `data/runs/<timestamp>/result.json`，同时保存执行前后截图。
+## HTTP API
 
-## 检查
+```txt
+GET    /health
+POST   /tabs
+GET    /tabs
+GET    /tabs/:tab
+DELETE /tabs/:tab
+
+POST   /tabs/:tab/goto
+POST   /tabs/:tab/act
+POST   /tabs/:tab/observe
+POST   /tabs/:tab/extract
+POST   /tabs/:tab/screenshot
+
+GET    /artifacts/:runId/:file
+```
+
+`:tab` can be either a tab id or a unique tab name.
+
+## CLI Runner
+
+The one-shot CLI runner remains available:
+
+```bash
+pnpm run run -- --mode extract --url https://example.com --instruction "Summarize this page"
+pnpm run run -- --mode observe --url https://example.com --instruction "Find available actions"
+pnpm run run -- --mode act --url https://example.com --instruction "Click the Learn more link"
+```
+
+Each CLI run writes screenshots and `result.json` under `data/runs/<runId>/`.
+
+## Persistence
+
+Runtime data is stored under `data/`:
+
+- `data/browser-profile`: persistent Chrome profile.
+- `data/downloads`: browser downloads.
+- `data/cache`: Stagehand cache.
+- `data/runs/<runId>`: screenshots and JSON results.
+- `data/stagehand.sqlite`: tab, run, and artifact metadata.
+
+The server persists logical tab state. On restart, active tabs are recreated as new browser pages and navigated to their last recorded URL. The original in-memory browser `Page` objects cannot survive a process restart.
+
+## Development
 
 ```bash
 pnpm run check
 ```
 
-## 备注
+## Security
 
-- server 是单浏览器实例、多 tab。
-- tab 元数据会写入 SQLite；server 重启后会恢复 active tab，并导航到上次记录的 URL。
-- 浏览器真实 `Page` 对象不能跨进程恢复，所以恢复的是逻辑 tab，不是原进程里的页面对象。
-- 当前机器 KDE/Wayland 的有头环境需要 `DISPLAY=:1`、`WAYLAND_DISPLAY=wayland-0` 等变量；`.env` 已包含这些默认值。
+This server is intended for local or trusted-network use. It can drive a real browser, access your configured Chrome profile, and expose screenshots/results over HTTP. Do not expose it publicly without adding authentication and network controls.
+
+Keep `.env` private. It is ignored by git.
+
+## License
+
+MIT
