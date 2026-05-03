@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Local secrets
+.env
+.env.local
+.env.*.local
+
+# Persistent local runtime data
+data/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.pid
+.DS_Store
